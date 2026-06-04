@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="index, follow" />
+    <title>Privacy · AI Image Watermark Remover</title>
+    <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="assets/favicon-16.png" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body class="legal-page">
+    <header class="header">
+      <a class="logo" href="index.html">
+        <span class="logo-icon" aria-hidden="true">
+          <img src="assets/icon.png?v=2" alt="" width="40" height="40" />
+        </span>
+        <span class="logo-text-wrap">
+          <span class="logo-text" data-i18n="logoText">图片去水印</span>
+        </span>
+      </a>
+      <div class="header-right">
+        <div class="lang-switch">
+          <button type="button" class="lang-globe-btn" id="langToggleBtn" aria-label="Language">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="10" />
+              <path d="M2 12h20M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10 15.3 15.3 0 014-10z" />
+            </svg>
+          </button>
+          <div class="lang-dropdown" id="langDropdown">
+            <button type="button" class="lang-dropdown-item active" data-lang="zh" data-i18n="langZh">中文</button>
+            <button type="button" class="lang-dropdown-item" data-lang="en" data-i18n="langEn">English</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main class="legal-container">
+      <a class="back-link" href="index.html">&larr; <span data-i18n="backHome">返回首页</span></a>
+      <h1 data-i18n="privacyTitle">隐私说明</h1>
+      <p class="legal-updated" data-i18n="privacyUpdated">最后更新：2026 年 6 月</p>
+
+      <section>
+        <h2 data-i18n="privacyH1">我们收集什么</h2>
+        <p data-i18n="privacyB1"></p>
+      </section>
+      <section>
+        <h2 data-i18n="privacyH2">数据存储与保留</h2>
+        <p data-i18n="privacyB2"></p>
+      </section>
+      <section>
+        <h2 data-i18n="privacyH3">第三方服务</h2>
+        <p data-i18n="privacyB3"></p>
+      </section>
+      <section>
+        <h2 data-i18n="privacyH4">您的权利</h2>
+        <p data-i18n="privacyB4"></p>
+      </section>
+      <section>
+        <h2 data-i18n="privacyH5">联系我们</h2>
+        <p data-i18n="privacyB5"></p>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div class="footer-inner" style="text-align:center; padding:32px 24px;">
+        <p class="footer-copy">&copy; 2026 Video Subtitle Remover</p>
+      </div>
+    </footer>
+
+    <script src="config.js"></script>
+    <script src="i18n.js"></script>
+    <script src="seo.js"></script>
+    <script>
+      document.getElementById("langToggleBtn").addEventListener("click", (e) => {
+        e.stopPropagation();
+        document.getElementById("langDropdown").classList.toggle("show");
+      });
+      document.querySelectorAll(".lang-dropdown-item").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          setLang(btn.dataset.lang);
+          document.getElementById("langDropdown").classList.remove("show");
+        });
+      });
+      document.addEventListener("click", () =>
+        document.getElementById("langDropdown").classList.remove("show"),
+      );
+      applyI18n();
+    </script>
+  </body>
+</html>

@@ -1,0 +1,34 @@
+/* VSR 桌面版 UI 微调 */
+.product-desktop .footer-desktop {
+  margin-top: 2rem;
+  padding: 1.5rem 0 2rem;
+  border-top: 1px solid var(--color-border-light, #f4f4f5);
+}
+
+.product-desktop .footer-desktop .footer-inner {
+  max-width: 900px;
+  margin: 0 auto;
+  text-align: center;
+}
+
+.product-desktop .footer-desktop .footer-brand {
+  font-size: 0.875rem;
+  color: var(--color-text-secondary, #52525b);
+  margin: 0 0 0.5rem;
+}
+
+.product-desktop .footer-desktop .footer-copy {
+  font-size: 0.75rem;
+  color: var(--color-text-muted, #a1a1aa);
+  margin: 0;
+}
+
+.product-desktop .hero-badge-dot {
+  background: #16a34a;
+  box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.2);
+}
+
+.product-desktop .quota-badge.unlimited {
+  border-color: rgba(22, 163, 74, 0.35);
+  color: #15803d;
+}

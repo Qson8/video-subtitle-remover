@@ -1,0 +1,26 @@
+name = "vsr-watermark-api"
+main = "src/index.ts"
+compatibility_date = "2024-12-01"
+
+[[kv_namespaces]]
+binding = "TASKS"
+id = "YOUR_KV_NAMESPACE_ID"
+
+[[r2_buckets]]
+binding = "IMG_BUCKET"
+bucket_name = "watermark-remove-img"
+
+[vars]
+R2_PUBLIC_BASE = "https://pub-xxxx.r2.dev/watermark-remove-img"
+ALLOWED_ORIGINS = "https://your-app.pages.dev,http://localhost:8788"
+# 每 IP 每日免费次数（可选，默认 30）
+DAILY_FREE_LIMIT = "30"
+
+# 敏感项在 CF 控制台 → Settings → Variables 配置为 Secret：
+# REPLICATE_API_TOKEN
+# REPLICATE_MODEL_VERSION
+# TURNSTILE_SECRET_KEY  （可选，与前端 TURNSTILE_SITE_KEY 配对）
+
+# 每天 UTC 3:00 清理 7 天前的 R2 文件（需 Workers Paid 或启用 Cron）
+[triggers]
+crons = ["0 3 * * *"]

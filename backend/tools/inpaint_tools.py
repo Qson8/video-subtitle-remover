@@ -46,6 +46,54 @@ def create_mask(size, coords_list):
                           (x2, y2), (255, 255, 255), thickness=-1)
     return mask
 
+
+def sub_areas_to_mask_coords(sub_areas):
+    """将 (ymin, ymax, xmin, xmax) 选区转为 create_mask 用的坐标列表。"""
+    coords = []
+    for ymin, ymax, xmin, xmax in sub_areas:
+        coords.append((xmin, xmax, ymin, ymax))
+    return coords
+
+
+def merge_masks(*masks: np.ndarray) -> np.ndarray:
+    out = np.zeros_like(masks[0], dtype=np.uint8)
+    for m in masks:
+        out = np.maximum(out, _mask_to_uint8(m))
+    return out
+
+
+def expand_faint_watermark_mask(frame_bgr: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    """
+    在渐变底上扩充半透明浅色水印（如「豆包AI生成」）的 mask，避免只擦文字核心留下灰晕。
+    """
+    m = _mask_to_uint8(mask).copy()
+    if m.max() == 0:
+        return mask
+    pad = max(20, config.subtitleAreaDeviationPixel.value * 2)
+    h, w = frame_bgr.shape[:2]
+    bbox = mask_bounding_box(m, pad, h, w)
+    if bbox is None:
+        return dilate_mask_area(mask, pad // 2)
+    y1, y2, x1, x2 = bbox
+    patch = frame_bgr[y1:y2, x1:x2]
+    patch_m = m[y1:y2, x1:x2].copy()
+    if not is_planar_gradient_background(patch, patch_m):
+        dilated = dilate_mask_area(patch_m, pad // 2)
+        m[y1:y2, x1:x2] = _mask_to_uint8(dilated)
+        return m[:, :, None] if mask.ndim == 3 else m
+
+    gray = cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    bg = cv2.GaussianBlur(gray, (0, 0), sigmaX=31, sigmaY=31)
+    residual = gray - bg
+    known = patch_m > 127
+    k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (pad | 1, pad | 1))
+    near = cv2.dilate(known.astype(np.uint8), k) > 0
+    faint = (np.abs(residual) > 2.0) & (np.abs(residual) < 35.0) & near
+    patch_m[faint] = 255
+    patch_m = cv2.dilate(patch_m, k)
+    m[y1:y2, x1:x2] = patch_m
+    return m[:, :, None] if mask.ndim == 3 else m
+
 def get_inpaint_area_by_mask(W, H, h, mask, multiple=1):
     """
     获取字幕去除区域，根据mask来确定需要填补的区域和高度，
@@ -240,7 +288,211 @@ def get_inpaint_area_by_mask(W, H, h, mask, multiple=1):
             inpaint_area.append(area)
     
     return inpaint_area  # 返回绘画区域列表，格式为[(ymin, ymax, xmin, xmax), ...]
-    
+
+
+def rgb_patch_to_bgr(comp: np.ndarray) -> np.ndarray:
+    """STTN 推理结果为 RGB，转为 OpenCV 使用的 BGR。"""
+    comp = comp.astype(np.uint8)
+    if comp.ndim == 2:
+        return comp
+    return cv2.cvtColor(comp, cv2.COLOR_RGB2BGR)
+
+
+def _mask_to_uint8(mask_area: np.ndarray) -> np.ndarray:
+    m = mask_area[:, :, 0] if mask_area.ndim == 3 else mask_area
+    if m.max() <= 1:
+        m = (m > 0).astype(np.uint8) * 255
+    return m.astype(np.uint8)
+
+
+def dilate_mask_area(mask_area: np.ndarray, pixels: int) -> np.ndarray:
+    if pixels <= 0:
+        return mask_area
+    m = _mask_to_uint8(mask_area)
+    k = pixels * 2 + 1
+    dilated = cv2.dilate(m, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+    if mask_area.ndim == 3:
+        return dilated[:, :, None]
+    return dilated
+
+
+def match_patch_color_to_surroundings(comp_bgr: np.ndarray, region_bgr: np.ndarray,
+                                      mask_area: np.ndarray, ring_width: int = 7) -> np.ndarray:
+    """将修复块的颜色对齐到 mask 外一圈的背景，减轻发灰/色偏。"""
+    m = _mask_to_uint8(mask_area) > 0
+    if not np.any(m):
+        return comp_bgr
+    k = max(3, ring_width * 2 + 1)
+    dilated = cv2.dilate(m.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))) > 0
+    ring = dilated & (~m)
+    if ring.sum() < 12:
+        return comp_bgr
+    target = region_bgr[ring].astype(np.float32).mean(axis=0)
+    source = comp_bgr[m].astype(np.float32).mean(axis=0)
+    corrected = comp_bgr.astype(np.float32) + (target - source)
+    return np.clip(corrected, 0, 255).astype(np.uint8)
+
+
+def opencv_inpaint_region(region_bgr: np.ndarray, mask_area: np.ndarray, radius: int = 7) -> np.ndarray:
+    m = _mask_to_uint8(mask_area)
+    if m.max() == 0:
+        return region_bgr.copy()
+    return cv2.inpaint(region_bgr, m, radius, cv2.INPAINT_NS)
+
+
+def mask_bounding_box(mask_area: np.ndarray, pad: int = 0, h_max: int = None, w_max: int = None):
+    """返回 mask 外接矩形 (y1, y2, x1, x2)，无有效像素时返回 None。"""
+    m = _mask_to_uint8(mask_area) > 0
+    ys, xs = np.where(m)
+    if len(ys) == 0:
+        return None
+    y1, y2 = int(ys.min()), int(ys.max()) + 1
+    x1, x2 = int(xs.min()), int(xs.max()) + 1
+    y1 = max(0, y1 - pad)
+    x1 = max(0, x1 - pad)
+    if h_max is not None:
+        y2 = min(h_max, y2 + pad)
+    if w_max is not None:
+        x2 = min(w_max, x2 + pad)
+    return y1, y2, x1, x2
+
+
+def _ring_around_mask(mask_area: np.ndarray, ring_width: int = 12):
+    m = (_mask_to_uint8(mask_area) > 0)
+    k = max(3, ring_width * 2 + 1)
+    dilated = cv2.dilate(
+        m.astype(np.uint8),
+        cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)),
+    ) > 0
+    return m, dilated & (~m)
+
+
+def is_planar_gradient_background(region_bgr: np.ndarray, mask_area: np.ndarray,
+                                  ring_width: int = 16) -> bool:
+    """判断 mask 周围是否为平滑渐变背景（适合平面颜色外推）。"""
+    m, ring = _ring_around_mask(mask_area, ring_width)
+    if ring.sum() < 40:
+        return False
+    ring_pixels = region_bgr[ring].astype(np.float64)
+    if ring_pixels.std(axis=0).mean() > 14.0:
+        return False
+    ys, xs = np.where(ring)
+    design = np.column_stack([ys.astype(np.float64), xs.astype(np.float64), np.ones(len(ys))])
+    for c in range(3):
+        coef, _, rank, _ = np.linalg.lstsq(design, ring_pixels[:, c], rcond=1e-4)
+        if rank < 2 or not np.all(np.isfinite(coef)):
+            return ring_pixels.std(axis=0).mean() < 14.0
+        pred = design @ coef
+        if not np.all(np.isfinite(pred)) or np.abs(pred - ring_pixels[:, c]).mean() > 6.0:
+            return False
+    return True
+
+
+def fill_planar_gradient(region_bgr: np.ndarray, mask_area: np.ndarray,
+                           ring_width: int = 16) -> np.ndarray:
+    """用周围像素拟合 bgr = a*y + b*x + c，填充 mask 区域（适合纯色/渐变底）。"""
+    m, ring = _ring_around_mask(mask_area, ring_width)
+    if not np.any(m):
+        return region_bgr.copy()
+    out = region_bgr.copy().astype(np.float32)
+    if ring.sum() < 20:
+        return region_bgr.copy()
+    ys, xs = np.where(ring)
+    design = np.column_stack([ys.astype(np.float64), xs.astype(np.float64), np.ones(len(ys))])
+    fill_ys, fill_xs = np.where(m)
+    fill_design = np.column_stack([
+        fill_ys.astype(np.float64),
+        fill_xs.astype(np.float64),
+        np.ones(len(fill_ys)),
+    ])
+    for c in range(3):
+        z = region_bgr[:, :, c][ring].astype(np.float64)
+        coef, _, rank, _ = np.linalg.lstsq(design, z, rcond=1e-4)
+        if rank < 2 or not np.all(np.isfinite(coef)):
+            mean_color = z.mean()
+            out[fill_ys, fill_xs, c] = mean_color
+        else:
+            filled = fill_design @ coef
+            out[fill_ys, fill_xs, c] = np.where(np.isfinite(filled), filled, z.mean())
+    return np.clip(out, 0, 255).astype(np.uint8)
+
+
+def mask_coverage(mask_area: np.ndarray) -> float:
+    m = _mask_to_uint8(mask_area) > 0
+    if m.size == 0:
+        return 0.0
+    return float(np.count_nonzero(m)) / m.size
+
+
+def finalize_inpaint_comp(region_bgr: np.ndarray, mask_area: np.ndarray,
+                          neural_comp_bgr: np.ndarray = None) -> np.ndarray:
+    """
+    合成最终修复块：平滑渐变底优先平面外推，角落小水印不用 STTN，字幕条带仍可用 STTN。
+    """
+    if neural_comp_bgr is not None and neural_comp_bgr.shape[:2] != region_bgr.shape[:2]:
+        neural_comp_bgr = cv2.resize(neural_comp_bgr, (region_bgr.shape[1], region_bgr.shape[0]))
+    coverage = mask_coverage(mask_area)
+    pad = max(6, config.subtitleAreaDeviationPixel.value)
+    dilated = dilate_mask_area(mask_area, pad)
+
+    if is_planar_gradient_background(region_bgr, mask_area) or coverage < 0.06:
+        return fill_planar_gradient(region_bgr, dilated)
+
+    opencv_comp = opencv_inpaint_region(region_bgr, dilated, radius=11)
+    if neural_comp_bgr is None or coverage < 0.12:
+        comp = opencv_comp
+    elif coverage < 0.30:
+        comp = (
+            fill_planar_gradient(region_bgr, dilated).astype(np.float32) * 0.55
+            + opencv_comp.astype(np.float32) * 0.45
+        ).astype(np.uint8)
+    elif coverage < 0.45:
+        comp = (
+            opencv_comp.astype(np.float32) * 0.65 + neural_comp_bgr.astype(np.float32) * 0.35
+        ).astype(np.uint8)
+    else:
+        comp = neural_comp_bgr
+    return match_patch_color_to_surroundings(comp, region_bgr, mask_area)
+
+
+def blend_roi_into_frame(frame: np.ndarray, y1: int, y2: int, x1: int, x2: int,
+                         comp_bgr: np.ndarray, mask_area: np.ndarray,
+                         feather_radius: int = None) -> None:
+    """将修复结果按 mask 融合到帧的指定矩形 ROI。"""
+    region = frame[y1:y2, x1:x2]
+    if comp_bgr is not None and comp_bgr.shape[:2] != region.shape[:2]:
+        comp_bgr = cv2.resize(comp_bgr, (region.shape[1], region.shape[0]))
+    comp_bgr = finalize_inpaint_comp(region, mask_area, neural_comp_bgr=comp_bgr)
+
+    if feather_radius is None:
+        feather_radius = 0 if is_planar_gradient_background(region, mask_area) else 7
+
+    m = dilate_mask_area(mask_area, 1).astype(np.float32)
+    if m.ndim == 2:
+        m = m[:, :, np.newaxis]
+    if m.max() > 1:
+        m /= 255.0
+    if feather_radius > 0 and m.max() > 0:
+        k = max(3, feather_radius | 1)
+        m = cv2.GaussianBlur(m, (k, k), 0)
+        peak = float(m.max())
+        if peak > 0:
+            m /= peak
+    if m.ndim == 2:
+        m = m[:, :, np.newaxis]
+    blended = m * comp_bgr.astype(np.float32) + (1.0 - m) * region.astype(np.float32)
+    frame[y1:y2, x1:x2] = np.clip(blended, 0, 255).astype(np.uint8)
+
+
+def blend_patch_into_frame(frame: np.ndarray, ymin: int, ymax: int, comp_bgr: np.ndarray,
+                           mask_area: np.ndarray, feather_radius: int = 9,
+                           neural_comp_bgr: np.ndarray = None) -> None:
+    """按 mask 将修复条带融合回 BGR 帧（原地修改 frame）。"""
+    blend_roi_into_frame(
+        frame, ymin, ymax, 0, frame.shape[1], comp_bgr, mask_area, feather_radius=feather_radius
+    )
+
+
 def expand_frame_ranges(frame_ranges, backward_frame_count, forward_frame_count):
     """
     扩展帧区间列表，向前和向后扩展指定的帧数，并确保区间连续性

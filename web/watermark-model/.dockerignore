@@ -1,0 +1,5 @@
+# Cog 构建时忽略大目录，由 prepare_models.sh 提供精简 models/
+../../backend/models/propainter
+../../backend/models/V5
+../../backend/models/sttn-det
+../../.venv

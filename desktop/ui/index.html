@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="zh">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>VSR 桌面版 · 图片去水印</title>
+    <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png" />
+    <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="desktop.css" />
+  </head>
+  <body class="product-desktop">
+    <header class="header">
+      <div class="logo">
+        <span class="logo-icon" aria-hidden="true">
+          <img src="assets/icon.png?v=2" alt="" width="40" height="40" />
+        </span>
+        <span class="logo-text-wrap">
+          <span class="logo-text" data-i18n="logoText">VSR 桌面版</span>
+          <span class="logo-slogan" data-i18n="logoSlogan">离线 · 本地 AI</span>
+        </span>
+      </div>
+      <div class="header-right">
+        <span class="quota-badge" id="quotaBadge" hidden title=""></span>
+        <div class="lang-switch">
+          <button type="button" class="lang-globe-btn" id="langToggleBtn" aria-label="Language">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="10" />
+              <path d="M2 12h20M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10 15.3 15.3 0 014-10z" />
+            </svg>
+          </button>
+          <div class="lang-dropdown" id="langDropdown">
+            <button type="button" class="lang-dropdown-item active" data-lang="zh" data-i18n="langZh">中文</button>
+            <button type="button" class="lang-dropdown-item" data-lang="en" data-i18n="langEn">English</button>
+          </div>
+        </div>
+        <a class="header-link header-link-web" id="webProductLink" href="#" target="_blank" rel="noopener" hidden data-i18n="webProductLink">在线 Web 版</a>
+        <a
+          class="header-link"
+          href="https://github.com/Qson8/video-subtitle-remover"
+          target="_blank"
+          rel="noopener"
+          data-i18n="openSource"
+          >开源项目</a
+        >
+      </div>
+    </header>
+
+    <div class="api-banner" id="apiBanner" hidden></div>
+
+    <div class="container">
+      <div class="landing-intro scroll-animate" id="landingIntro">
+        <section class="hero">
+          <div class="hero-badge">
+            <span class="hero-badge-dot"></span>
+            <span data-i18n="heroBadgeOffline">离线客户端 · 数据不出本机</span>
+          </div>
+          <h1 class="hero-title">
+            <span data-i18n="heroTitleBefore">上传图片</span><br class="hero-br-mobile" />
+            <span class="hero-title-highlight" data-i18n="heroTitleHighlight">一键去除水印</span>
+          </h1>
+          <p class="hero-subtitle" data-i18n="heroSubtitleDesktop">
+            本地 STTN / LaMa 推理，无需联网。框选水印区域后一键修复，适合批量处理与隐私敏感场景。
+          </p>
+        </section>
+      </div>
+
+      <main class="editor card scroll-animate" id="workCard">
+        <input type="file" id="fileInput" accept="image/png,image/jpeg" hidden />
+
+        <header class="editor-header" id="cardTop" hidden>
+          <ol class="steps" id="steps">
+            <li class="step active" data-step="1">
+              <span class="step-num">1</span>
+              <span class="step-text" data-i18n="step1">上传图片</span>
+            </li>
+            <li class="step-divider" aria-hidden="true"></li>
+            <li class="step" data-step="2">
+              <span class="step-num">2</span>
+              <span class="step-text" data-i18n="step2">框选水印</span>
+            </li>
+            <li class="step-divider" aria-hidden="true"></li>
+            <li class="step" data-step="3">
+              <span class="step-num">3</span>
+              <span class="step-text" data-i18n="step3">开始处理</span>
+            </li>
+          </ol>
+          <div class="editor-header-actions">
+            <div class="file-meta" id="fileMeta"></div>
+            <button type="button" class="btn-text" id="changeImageBtn" data-i18n="replaceImage">更换图片</button>
+          </div>
+        </header>
+
+        <div class="editor-body">
+          <div class="editor-stage">
+            <div class="upload-zone empty" id="uploadZone">
+              <div class="processing-overlay" id="processingOverlay" hidden aria-live="polite">
+                <div class="processing-spinner"></div>
+                <p data-i18n="processingOverlay">AI 正在修复，请稍候…</p>
+              </div>
+              <div class="upload-zone-inner" id="canvasWrap">
+                <canvas id="previewCanvas" hidden></canvas>
+                <div class="canvas-hint" id="canvasHint" hidden data-i18n="canvasHint">拖拽框选水印区域</div>
+                <div class="upload-placeholder" id="uploadPlaceholder">
+                  <div class="upload-drop-ring" aria-hidden="true">
+                    <div class="upload-icon">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                        <path d="M12 16V4m0 0l-4 4m4-4l4 4" />
+                        <path d="M4 20h16a1 1 0 001-1v-2a4 4 0 00-4-4H7a4 4 0 00-4 4v2a1 1 0 001 1z" />
+                      </svg>
+                    </div>
+                  </div>
+                  <p class="upload-title" data-i18n="uploadTitle">点击或拖拽上传图片</p>
+                  <p class="upload-desc" data-i18n="uploadDesc">支持 PNG / JPG，单张不超过 15MB</p>
+                  <button type="button" class="btn btn-upload" id="pickBtn" data-i18n="pickImage">选择图片</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <aside class="editor-sidebar" id="workControls">
+            <div class="sidebar-panel">
+              <section class="sidebar-block mode-picker" id="modePicker">
+                <h3 class="sidebar-label" data-i18n="algo">算法</h3>
+                <div class="mode-segment" role="group" aria-label="Algorithm">
+                  <button type="button" class="mode-segment-btn active" data-mode="sttn-auto">
+                    <span class="mode-name">STTN</span>
+                    <span class="mode-desc" data-i18n="modeSttnShort">实拍推荐</span>
+                  </button>
+                  <button type="button" class="mode-segment-btn" data-mode="lama">
+                    <span class="mode-name">LaMa</span>
+                    <span class="mode-desc" data-i18n="modeLamaShort">插画动画</span>
+                  </button>
+                </div>
+                <select id="modeSelect" class="select visually-hidden" aria-hidden="true" tabindex="-1">
+                  <option value="sttn-auto">sttn-auto</option>
+                  <option value="lama">lama</option>
+                </select>
+              </section>
+
+              <section class="sidebar-block quick-inline" id="quickInline" hidden>
+                <h3 class="sidebar-label" data-i18n="quickSection">快捷选区</h3>
+                <div class="quick-tags-row">
+                  <button type="button" class="quick-tag-btn" data-areas="0.88,0.99,0.15,0.85" data-i18n="tagBottom">底部字幕</button>
+                  <button type="button" class="quick-tag-btn" data-areas="0.82,0.99,0.55,0.98" data-i18n="tagCorner">右下角</button>
+                  <button type="button" class="quick-tag-btn" data-areas="0.01,0.12,0.02,0.35" data-i18n="tagTop">顶部角标</button>
+                  <button type="button" class="quick-tag-btn" data-areas="0.35,0.65,0.25,0.75" data-i18n="tagCenter">中央</button>
+                </div>
+              </section>
+
+              <section class="sidebar-block sidebar-actions" id="editActions">
+                <div class="selection-status">
+                  <span class="hint-wrap" id="areaHint"></span>
+                  <span class="selection-size" id="selectionSize" hidden></span>
+                </div>
+                <div class="sidebar-btns">
+                  <button type="button" class="btn btn-secondary btn-sm" id="resetAreaBtn" disabled data-i18n="resetArea">重置选区</button>
+                  <button type="button" class="btn btn-run" id="runBtn" disabled>
+                    <span class="btn-text" data-i18n="runBtn">开始去水印</span>
+                    <span class="btn-spinner" hidden></span>
+                  </button>
+                  <button type="button" class="btn btn-primary-action" id="downloadBtn" hidden>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <path d="M12 3v12m0 0l4-4m-4 4l-4-4M4 21h16" />
+                    </svg>
+                    <span data-i18n="download">下载结果</span>
+                  </button>
+                  <button type="button" class="btn btn-secondary" id="retryAltBtn" hidden data-i18n="retryAlt">换算法重试</button>
+                  <button type="button" class="btn btn-secondary" id="newTaskBtn" hidden data-i18n="newTask">处理新图片</button>
+                </div>
+              </section>
+            </div>
+          </aside>
+        </div>
+
+        <div class="turnstile-wrap" id="turnstileWrap" hidden>
+          <div id="turnstileWidget"></div>
+        </div>
+
+        <div class="progress-panel editor-progress" id="progressPanel" hidden>
+          <div class="progress-steps" id="progressSteps">
+            <span class="progress-step active" data-i18n="progressUpload">上传</span>
+            <span class="progress-step" data-i18n="progressSubmit">提交</span>
+            <span class="progress-step" data-i18n="progressWait">修复</span>
+            <span class="progress-step" data-i18n="progressDone">完成</span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" id="progressFill"></div>
+          </div>
+          <p class="progress-label" id="progressLabel"></p>
+        </div>
+      </main>
+
+      <ul class="trust-pills landing-trust scroll-animate" id="landingTrust" aria-label="Features">
+        <li class="trust-pill">
+          <span class="trust-pill-icon" aria-hidden="true">S</span>
+          <div class="trust-pill-body">
+            <span class="trust-pill-value">STTN</span>
+            <span class="trust-pill-label" data-i18n="statSttn">智能擦除</span>
+          </div>
+        </li>
+        <li class="trust-pill">
+          <span class="trust-pill-icon" aria-hidden="true">L</span>
+          <div class="trust-pill-body">
+            <span class="trust-pill-value">LaMa</span>
+            <span class="trust-pill-label" data-i18n="statLama">插画修复</span>
+          </div>
+        </li>
+        <li class="trust-pill">
+          <span class="trust-pill-icon trust-pill-icon-muted" aria-hidden="true">∞</span>
+          <div class="trust-pill-body">
+            <span class="trust-pill-value" data-i18n="statOfflineValue">离线</span>
+            <span class="trust-pill-label" data-i18n="statOfflineLabel">无次数限制</span>
+          </div>
+        </li>
+      </ul>
+
+      <div class="status" id="statusBox" role="status" aria-live="polite"></div>
+    </div>
+
+    <footer class="footer footer-desktop">
+      <div class="footer-inner">
+        <p class="footer-brand" data-i18n="footerDesktop" data-i18n-html="true"></p>
+        <p class="footer-copy">&copy; 2026 VSR Desktop</p>
+      </div>
+    </footer>
+
+    <div class="mobile-cta" id="mobileCta" hidden>
+      <button type="button" class="btn btn-block" id="runBtnMobile" disabled data-i18n="runBtn">开始去水印</button>
+    </div>
+
+    <script src="config.js"></script>
+    <script src="i18n.js"></script>
+    <script src="i18n.desktop.js"></script>
+    <script src="app.js"></script>
+    <script src="desktop.js"></script>
+  </body>
+</html>

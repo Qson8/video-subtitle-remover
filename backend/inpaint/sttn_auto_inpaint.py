@@ -15,8 +15,16 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 from backend.config import config
 from backend.inpaint.sttn.auto_sttn import InpaintGenerator
 from backend.inpaint.utils.sttn_utils import Stack, ToTorchFormatTensor
-from backend.tools.inpaint_tools import get_inpaint_area_by_mask, is_frame_number_in_ab_sections
-from backend.tools.video_io import FramePrefetcher
+from backend.tools.inpaint_tools import (
+    get_inpaint_area_by_mask,
+    is_frame_number_in_ab_sections,
+    rgb_patch_to_bgr,
+    blend_patch_into_frame,
+    blend_roi_into_frame,
+    mask_bounding_box,
+    is_planar_gradient_background,
+    _mask_to_uint8,
+)
 from backend.tools.hardware_accelerator import HardwareAccelerator
 
 # 定义图像预处理方式
@@ -56,39 +64,96 @@ class STTNInpaint:
         # 初始化帧存储变量
         # 高分辨率帧存储列表（浅拷贝 + 逐帧 copy，避免 deepcopy 开销）
         frames_hr = [f.copy() for f in input_frames]
-        frames_scaled = {}  # 存放缩放后帧的字典
-        comps = {}  # 存放补全后帧的字典
-        # 存储最终的视频帧
+        frames_scaled = {}
+        masks_scaled = {}
+        comps = {}
+        local_rois = {}
+        planar_only = set()
         inpainted_frames = []
+        pad = max(8, config.subtitleAreaDeviationPixel.value * 2)
         for k in range(len(inpaint_area)):
-            frames_scaled[k] = []  # 为每个去除部分初始化一个列表
+            frames_scaled[k] = []
+            masks_scaled[k] = []
+            ymin_g, ymax_g = inpaint_area[k][0], inpaint_area[k][1]
+            strip_mask = mask[ymin_g:ymax_g, :]
+            strip_h, strip_w = strip_mask.shape[0], strip_mask.shape[1]
+            bbox = mask_bounding_box(strip_mask, pad, strip_h, strip_w)
+            if bbox is not None:
+                py1, py2, px1, px2 = bbox
+                patch = frames_hr[0][ymin_g + py1:ymin_g + py2, px1:px2]
+                patch_mask = strip_mask[py1:py2, px1:px2]
+                if is_planar_gradient_background(patch, patch_mask):
+                    planar_only.add(k)
+                    local_rois[k] = bbox
+                    continue
+            if bbox is not None:
+                py1, py2, px1, px2 = bbox
+                if (py2 - py1) * (px2 - px1) < 0.45 * strip_h * strip_w:
+                    local_rois[k] = bbox
 
-        # 读取并缩放帧
         for j in range(len(frames_hr)):
             image = frames_hr[j]
-            # 对每个去除部分进行切割和缩放
             for k in range(len(inpaint_area)):
-                image_crop = image[inpaint_area[k][0]:inpaint_area[k][1], :, :]  # 切割
-                image_resize = cv2.resize(image_crop, (self.model_input_width, self.model_input_height))  # 缩放
-                frames_scaled[k].append(image_resize)  # 将缩放后的帧添加到对应列表
+                if k in planar_only:
+                    continue
+                ymin_g, ymax_g = inpaint_area[k][0], inpaint_area[k][1]
+                if k in local_rois:
+                    py1, py2, px1, px2 = local_rois[k]
+                    image_crop = image[ymin_g + py1:ymin_g + py2, px1:px2]
+                    mask_crop = mask[ymin_g + py1:ymin_g + py2, px1:px2]
+                else:
+                    image_crop = image[ymin_g:ymax_g, :, :]
+                    mask_crop = mask[ymin_g:ymax_g, :, :]
+                size = (self.model_input_width, self.model_input_height)
+                frames_scaled[k].append(cv2.resize(image_crop, size))
+                masks_scaled[k].append(cv2.resize(mask_crop, size))
 
-        # 处理每一个去除部分
         for k in range(len(inpaint_area)):
-            # 调用inpaint函数进行处理
-            comps[k] = self.inpaint(frames_scaled[k])
+            if k in planar_only:
+                comps[k] = [None] * len(frames_hr)
+            else:
+                comps[k] = self.inpaint(frames_scaled[k], masks_scaled[k])
 
-        # 如果存在去除部分
         if inpaint_area:
             for j in range(len(frames_hr)):
-                frame = frames_hr[j]  # 取出原始帧
-                # 对于模式中的每一个段落
+                frame = frames_hr[j]
                 for k in range(len(inpaint_area)):
-                    comp = cv2.resize(comps[k][j], (W_ori, split_h))  # 将补全帧缩放回原大小
-                    comp = cv2.cvtColor(comp.astype(np.uint8), cv2.COLOR_BGR2RGB)  # 转换颜色空间
-                    # 获取遮罩区域并进行图像合成
-                    mask_area = mask[inpaint_area[k][0]:inpaint_area[k][1], :]  # 取出遮罩区域
-                    # 实现遮罩区域内的图像融合
-                    frame[inpaint_area[k][0]:inpaint_area[k][1], :, :] = mask_area * comp + (1 - mask_area) * frame[inpaint_area[k][0]:inpaint_area[k][1], :, :]
+                    ymin_g, ymax_g = inpaint_area[k][0], inpaint_area[k][1]
+                    mask_area = mask[ymin_g:ymax_g, :]
+                    if k in planar_only:
+                        bbox = mask_bounding_box(mask_area, pad, mask_area.shape[0], mask_area.shape[1])
+                        if bbox is None:
+                            continue
+                        py1, py2, px1, px2 = bbox
+                        blend_roi_into_frame(
+                            frame,
+                            ymin_g + py1,
+                            ymin_g + py2,
+                            px1,
+                            px2,
+                            None,
+                            mask_area[py1:py2, px1:px2],
+                        )
+                    elif k in local_rois:
+                        py1, py2, px1, px2 = local_rois[k]
+                        comp_bgr = None
+                        if comps[k][j] is not None:
+                            comp_bgr = cv2.resize(comps[k][j], (px2 - px1, py2 - py1))
+                        blend_roi_into_frame(
+                            frame,
+                            ymin_g + py1,
+                            ymin_g + py2,
+                            px1,
+                            px2,
+                            comp_bgr,
+                            mask_area[py1:py2, px1:px2],
+                        )
+                    else:
+                        strip_h = ymax_g - ymin_g
+                        comp_bgr = None
+                        if comps[k][j] is not None:
+                            comp_bgr = cv2.resize(comps[k][j], (W_ori, strip_h))
+                        blend_patch_into_frame(frame, ymin_g, ymax_g, comp_bgr, mask_area)
                 # 将最终帧添加到列表
                 inpainted_frames.append(frame)
                 # print(f'processing frame, {len(frames_hr) - j} left')
@@ -119,13 +184,24 @@ class STTNInpaint:
         # 返回参考帧索引列表
         return ref_index
 
-    def inpaint(self, frames: List[np.ndarray]):
+    def inpaint(self, frames: List[np.ndarray], masks: List[np.ndarray] = None):
         """
         使用STTN完成空洞填充（空洞即被遮罩的区域）
         """
         frame_length = len(frames)
+        binary_masks = None
+        model_frames = frames
+        if masks is not None:
+            binary_masks = [
+                np.expand_dims((_mask_to_uint8(m) > 0).astype(np.uint8), 2) for m in masks
+            ]
+            model_frames = []
+            for frame, mask_item in zip(frames, masks):
+                mask_u8 = _mask_to_uint8(mask_item)
+                model_frames.append(cv2.inpaint(frame, mask_u8, 5, cv2.INPAINT_TELEA))
+
         # 对帧进行预处理转换为张量，并进行归一化
-        feats = _to_tensors(frames).unsqueeze(0) * 2 - 1
+        feats = _to_tensors(model_frames).unsqueeze(0) * 2 - 1
         # 把特征张量转移到指定的设备（CPU或GPU）
         feats = feats.to(self.device)
         # 初始化一个与视频长度相同的列表，用于存储处理完成的帧
@@ -155,12 +231,21 @@ class STTNInpaint:
                 # 遍历邻近帧
                 for i in range(len(neighbor_ids)):
                     idx = neighbor_ids[i]
-                    img = pred_img[i].astype(np.uint8)
+                    pred_bgr = rgb_patch_to_bgr(pred_img[i].astype(np.uint8))
+                    if binary_masks is not None:
+                        img = (
+                            pred_bgr.astype(np.float32) * binary_masks[idx]
+                            + frames[idx].astype(np.float32) * (1 - binary_masks[idx])
+                        )
+                        img = img.astype(np.uint8)
+                    else:
+                        img = pred_bgr
                     if comp_frames[idx] is None:
                         comp_frames[idx] = img
                     else:
-                        comp_frames[idx] = comp_frames[idx].astype(np.float32) * 0.5 + img.astype(np.float32) * 0.5
-        # 返回处理完成的帧序列
+                        comp_frames[idx] = (
+                            comp_frames[idx].astype(np.float32) * 0.5 + img.astype(np.float32) * 0.5
+                        ).astype(np.uint8)
         return comp_frames
 
 
@@ -197,6 +282,8 @@ class STTNAutoInpaint:
             self.clip_gap = clip_gap
 
     def __call__(self, input_mask=None, input_sub_remover=None, tbar=None):
+        from backend.tools.video_io import FramePrefetcher
+
         reader = None
         writer = None
         try:
@@ -242,15 +329,17 @@ class STTNAutoInpaint:
             for i in range(rec_time):
                 start_f = i * effective_clip_gap  # 起始帧位置
                 end_f = min((i + 1) * effective_clip_gap, frame_info['len'])  # 结束帧位置
-                tqdm.write(f'Processing: {start_f + 1} - {end_f} / Total: {frame_info['len']}')
+                tqdm.write(f'Processing: {start_f + 1} - {end_f} / Total: {frame_info["len"]}')
                 
                 frames_hr = []  # 高分辨率帧列表
                 frames = {}  # 帧字典，用于存储裁剪后的图像
+                masks = {}
                 comps = {}  # 组合字典，用于存储修复后的图像
                 
                 # 初始化帧字典
                 for k in range(len(inpaint_area)):
                     frames[k] = []
+                    masks[k] = []
                     
                 # 读取和修复高分辨率帧
                 valid_frames_count = 0
@@ -265,10 +354,12 @@ class STTNAutoInpaint:
                     
                     if is_frame_number_in_ab_sections(j, ab_sections):
                         for k in range(len(inpaint_area)):
-                            # 裁剪、缩放并添加到帧字典
-                            image_crop = image[inpaint_area[k][0]:inpaint_area[k][1], :, :]
-                            image_resize = cv2.resize(image_crop, (self.sttn_inpaint.model_input_width, self.sttn_inpaint.model_input_height))
-                            frames[k].append(image_resize)
+                            ymin, ymax = inpaint_area[k][0], inpaint_area[k][1]
+                            image_crop = image[ymin:ymax, :, :]
+                            mask_crop = mask[ymin:ymax, :, :]
+                            size = (self.sttn_inpaint.model_input_width, self.sttn_inpaint.model_input_height)
+                            frames[k].append(cv2.resize(image_crop, size))
+                            masks[k].append(cv2.resize(mask_crop, size))
                 
                 # 如果没有读取到有效帧，则跳过当前迭代
                 if valid_frames_count == 0:
@@ -277,8 +368,8 @@ class STTNAutoInpaint:
                     
                 # 对每个修复区域运行修复
                 for k in range(len(inpaint_area)):
-                    if len(frames[k]) > 0:  # 确保有帧可以处理
-                        comps[k] = self.sttn_inpaint.inpaint(frames[k])
+                    if len(frames[k]) > 0:
+                        comps[k] = self.sttn_inpaint.inpaint(frames[k], masks[k])
                     else:
                         comps[k] = []
                 
@@ -309,10 +400,11 @@ class STTNAutoInpaint:
                             for k in range(len(inpaint_area)):
                                 if comp_idx < len(comps[k]):  # 确保索引有效
                                     # 将修复的图像重新扩展到原始分辨率，并融合到原始帧
-                                    comp = cv2.resize(comps[k][comp_idx], (frame_info['W_ori'], split_h))
-                                    comp = cv2.cvtColor(comp.astype(np.uint8), cv2.COLOR_BGR2RGB)
-                                    mask_area = mask[inpaint_area[k][0]:inpaint_area[k][1], :]
-                                    frame[inpaint_area[k][0]:inpaint_area[k][1], :, :] = mask_area * comp + (1 - mask_area) * frame[inpaint_area[k][0]:inpaint_area[k][1], :, :]
+                                    ymin, ymax = inpaint_area[k][0], inpaint_area[k][1]
+                                    strip_h = ymax - ymin
+                                    comp_bgr = cv2.resize(comps[k][comp_idx], (frame_info['W_ori'], strip_h))
+                                    mask_area = mask[ymin:ymax, :]
+                                    blend_patch_into_frame(frame, ymin, ymax, comp_bgr, mask_area)
                         
                         writer.write(frame)
                         

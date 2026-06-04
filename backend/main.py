@@ -15,12 +15,19 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from backend.config import *
 from backend.tools.hardware_accelerator import HardwareAccelerator
 from backend.tools.common_tools import is_video_or_image, is_image_file, get_readable_path, read_image
-from backend.inpaint.sttn_auto_inpaint import STTNAutoInpaint
+from backend.inpaint.sttn_auto_inpaint import STTNAutoInpaint, STTNInpaint
 from backend.inpaint.sttn_det_inpaint import STTNDetInpaint
 from backend.inpaint.lama_inpaint import LamaInpaint
 from backend.inpaint.opencv_inpaint import OpenCVInpaint
 from backend.inpaint.propainter_inpaint import PropainterInpaint
-from backend.tools.inpaint_tools import create_mask, batch_generator, expand_frame_ranges
+from backend.tools.inpaint_tools import (
+    create_mask,
+    batch_generator,
+    expand_frame_ranges,
+    sub_areas_to_mask_coords,
+    merge_masks,
+    expand_faint_watermark_mask,
+)
 from backend.tools.model_config import ModelConfig
 from backend.tools.ffmpeg_cli import FFmpegCLI
 from backend.tools.subtitle_detect import SubtitleDetect
@@ -355,17 +362,60 @@ class SubtitleRemover:
             if original_frame is None:
                 self.append_output(tr['Main']['ReadImageFailed'].format(self.video_path))
                 return
-            sub_detector = SubtitleDetect(self.video_path, self.sub_areas)
-            sub_list = sub_detector.detect_subtitle(original_frame)
-            del sub_detector
-            gc.collect()
-            if len(sub_list):
-                mask = create_mask(original_frame.shape[0:2], sub_list)
-                inpainted_frame = self.lama_inpaint.inpaint(original_frame, mask)
-                self.update_preview_with_comp(np.clip(original_frame+mask[:,:,np.newaxis]*0.3,0,255).astype(np.uint8), inpainted_frame)
+            manual_mask = None
+            if len(self.sub_areas) > 0:
+                manual_mask = create_mask(
+                    self.mask_size, sub_areas_to_mask_coords(self.sub_areas)
+                )
+
+            if config.inpaintMode.value == InpaintMode.STTN_AUTO:
+                if manual_mask is None:
+                    manual_mask = create_mask(
+                        self.mask_size,
+                        sub_areas_to_mask_coords(self.sub_areas),
+                    )
+                mask = expand_faint_watermark_mask(original_frame, manual_mask)
+                sttn_inpaint = STTNInpaint(
+                    self.hardware_accelerator.device,
+                    self.model_config.STTN_AUTO_MODEL_PATH,
+                )
+                inpainted_frame = sttn_inpaint([original_frame], mask)[0]
+                self.update_preview_with_comp(
+                    np.clip(original_frame + mask[:, :, np.newaxis] * 0.3, 0, 255).astype(np.uint8),
+                    inpainted_frame,
+                )
             else:
-                inpainted_frame = original_frame
-                self.update_preview_with_comp(original_frame, inpainted_frame)
+                sub_detector = SubtitleDetect(self.video_path, self.sub_areas)
+                sub_list = sub_detector.detect_subtitle(original_frame)
+                del sub_detector
+                gc.collect()
+                if manual_mask is not None:
+                    mask = manual_mask
+                    if len(sub_list):
+                        ocr_mask = create_mask(original_frame.shape[0:2], sub_list)
+                        mask = merge_masks(mask, ocr_mask)
+                elif len(sub_list):
+                    mask = create_mask(original_frame.shape[0:2], sub_list)
+                else:
+                    inpainted_frame = original_frame
+                    self.update_preview_with_comp(original_frame, inpainted_frame)
+                    cv2.imencode(self.ext, inpainted_frame)[1].tofile(self.video_out_path)
+                    tbar.update(1)
+                    self.progress_total = 100
+                    return
+                mask = expand_faint_watermark_mask(original_frame, mask)
+                if config.inpaintMode.value == InpaintMode.LAMA:
+                    inpainted_frame = self.lama_inpaint([original_frame], mask)[0]
+                elif config.inpaintMode.value == InpaintMode.STTN_DET:
+                    inpainted_frame = self.sttn_det_inpaint([original_frame], mask)[0]
+                elif config.inpaintMode.value == InpaintMode.OPENCV:
+                    inpainted_frame = OpenCVInpaint()([original_frame], mask)[0]
+                else:
+                    inpainted_frame = self.lama_inpaint([original_frame], mask)[0]
+                self.update_preview_with_comp(
+                    np.clip(original_frame + mask[:, :, np.newaxis] * 0.3, 0, 255).astype(np.uint8),
+                    inpainted_frame,
+                )
             cv2.imencode(self.ext, inpainted_frame)[1].tofile(self.video_out_path)
             tbar.update(1)
             self.progress_total = 100
@@ -415,48 +465,91 @@ class SubtitleRemover:
         detect_mode_name = list(tr['SubtitleDetectMode'].values())[list(SubtitleDetectMode).index(config.subtitleDetectMode.value)]
         self.append_output(tr['Main']['SubtitleDetectionModel'].format(f"{detect_mode_name}{providers_str}"))
 
+    def _release_processing_memory(self):
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+        elif hasattr(torch.backends, 'mps') and torch.backends.mps.is_available():
+            torch.mps.empty_cache()
+
     def merge_audio_to_video(self):
-        # 创建音频临时对象，windows下delete=True会有permission denied的报错
-        temp = tempfile.NamedTemporaryFile(suffix='.aac', delete=False)
-        audio_extract_command = [FFmpegCLI.instance().ffmpeg_path,
-                                 "-y", "-i", self.video_path,
-                                 "-acodec", "copy",
-                                 "-vn", "-loglevel", "error", temp.name]
-        use_shell = True if os.name == "nt" else False
+        self._release_processing_memory()
+        ffmpeg = FFmpegCLI.instance().ffmpeg_path
+        temp_video = self.video_temp_file.name
+        if not os.path.exists(temp_video):
+            return
+
+        merge_attempts = [
+            [
+                ffmpeg, '-y',
+                '-i', temp_video,
+                '-i', self.video_path,
+                '-map', '0:v:0',
+                '-map', '1:a:0?',
+                '-c:v', 'copy',
+                '-c:a', 'copy',
+                '-shortest',
+                '-loglevel', 'error',
+                self.video_out_path,
+            ],
+            [
+                ffmpeg, '-y',
+                '-i', temp_video,
+                '-i', self.video_path,
+                '-map', '0:v:0',
+                '-map', '1:a:0?',
+                '-c:v', 'copy',
+                '-c:a', 'aac',
+                '-b:a', '192k',
+                '-shortest',
+                '-loglevel', 'error',
+                self.video_out_path,
+            ],
+        ]
+
+        temp_audio = tempfile.NamedTemporaryFile(suffix='.aac', delete=False)
+        temp_audio.close()
         try:
-            subprocess.check_output(audio_extract_command, stdin=open(os.devnull), shell=use_shell, timeout=600)
+            for command in merge_attempts:
+                try:
+                    FFmpegCLI.run(command)
+                    self.is_successful_merged = True
+                    return
+                except subprocess.CalledProcessError:
+                    continue
+
+            FFmpegCLI.run([
+                ffmpeg, '-y', '-i', self.video_path,
+                '-acodec', 'copy', '-vn',
+                '-loglevel', 'error', temp_audio.name,
+            ])
+            FFmpegCLI.run([
+                ffmpeg, '-y',
+                '-i', temp_video,
+                '-i', temp_audio.name,
+                '-vcodec', 'copy',
+                '-acodec', 'copy',
+                '-loglevel', 'error',
+                self.video_out_path,
+            ])
+            self.is_successful_merged = True
         except Exception as e:
             traceback.print_exc()
-            self.append_output(tr['Main']['FailToExtractAudio'].format(str(e)))
-            return
-        else:
-            if os.path.exists(self.video_temp_file.name):
-                audio_merge_command = [FFmpegCLI.instance().ffmpeg_path,
-                                       "-y", "-i", self.video_temp_file.name,
-                                       "-i", temp.name,
-                                       "-vcodec", "copy",
-                                       "-acodec", "copy",
-                                       "-loglevel", "error", self.video_out_path]
-                try:
-                    subprocess.check_output(audio_merge_command, stdin=open(os.devnull), shell=use_shell, timeout=600)
-                except Exception as e:
-                    traceback.print_exc()
-                    self.append_output(tr['Main']['FailToMergeAudio'].format(str(e)))
-                    return
-            if os.path.exists(temp.name):
-                try:
-                    os.remove(temp.name)
-                except Exception:
-                    #ignore
-                    pass
-            self.is_successful_merged = True
+            self.append_output(tr['Main']['FailToMergeAudio'].format(str(e)))
         finally:
-            temp.close()
+            if os.path.exists(temp_audio.name):
+                try:
+                    os.remove(temp_audio.name)
+                except Exception:
+                    pass
             if not self.is_successful_merged:
                 try:
-                    shutil.copy2(self.video_temp_file.name, self.video_out_path)
+                    shutil.copy2(temp_video, self.video_out_path)
+                    self.append_output(tr['Main']['FailToMergeAudio'].format(
+                        'audio merge failed; saved video without audio'))
                 except IOError as e:
-                    self.append_output(tr['Main']['CopyFileFailed'].format(self.video_temp_file.name, self.video_out_path, str(e)))
+                    self.append_output(tr['Main']['CopyFileFailed'].format(
+                        temp_video, self.video_out_path, str(e)))
             self.video_temp_file.close()
 
     @cached_property

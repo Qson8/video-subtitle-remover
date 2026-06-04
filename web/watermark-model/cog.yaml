@@ -1,0 +1,16 @@
+build:
+  gpu: true
+  python_version: "3.11"
+  python_packages:
+    - torch==2.2.1
+    - torchvision==0.17.1
+    - opencv-python-headless==4.11.0.86
+    - numpy==2.2.5
+    - pillow==11.1.0
+    - einops==0.8.1
+    - tqdm==4.67.1
+    - scikit-image==0.25.2
+    - scipy
+  system_packages:
+    - ffmpeg
+predict: "predict.py:Predictor"

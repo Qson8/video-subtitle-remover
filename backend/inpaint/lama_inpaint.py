@@ -1,12 +1,19 @@
 import os
 import gc
 from typing import Union, List
+import cv2
 import torch
 import numpy as np
 from PIL import Image
 from backend.inpaint.utils.lama_util import prepare_img_and_mask, get_image, pad_img_to_modulo
-from backend import config
-from backend.tools.inpaint_tools import get_inpaint_area_by_mask
+from backend.config import config
+from backend.tools.inpaint_tools import (
+    get_inpaint_area_by_mask,
+    blend_patch_into_frame,
+    blend_roi_into_frame,
+    mask_bounding_box,
+    is_planar_gradient_background,
+)
 
 class LamaInpaint:
     def __init__(self, device: torch.device = torch.device("cuda" if torch.cuda.is_available() else "cpu"), model_path='big-lama.pt') -> None:
@@ -83,27 +90,69 @@ class LamaInpaint:
         # 存储最终的视频帧
         inpainted_frames = []
 
+        pad = max(8, config.subtitleAreaDeviationPixel.value * 2)
+        local_rois = {}
+        planar_only = set()
         for k in range(len(inpaint_area)):
-            # 收集该区域的所有裁剪帧和遮罩
+            ymin_g, ymax_g = inpaint_area[k][0], inpaint_area[k][1]
+            strip_mask = mask[ymin_g:ymax_g, :]
+            sh, sw = strip_mask.shape[0], strip_mask.shape[1]
+            bbox = mask_bounding_box(strip_mask, pad, sh, sw)
+            if bbox is not None:
+                py1, py2, px1, px2 = bbox
+                patch = frames_hr[0][ymin_g + py1:ymin_g + py2, px1:px2]
+                if is_planar_gradient_background(patch, strip_mask[py1:py2, px1:px2]):
+                    planar_only.add(k)
+                    local_rois[k] = bbox
+                elif (py2 - py1) * (px2 - px1) < 0.45 * sh * sw:
+                    local_rois[k] = bbox
+
+        for k in range(len(inpaint_area)):
+            if k in planar_only:
+                comps[k] = [None] * len(frames_hr)
+                continue
             cropped_frames = []
             cropped_masks = []
             for j in range(len(frames_hr)):
-                image_crop = frames_hr[j][inpaint_area[k][0]:inpaint_area[k][1], :, :]
-                mask_crop = mask[inpaint_area[k][0]:inpaint_area[k][1], :, :]
+                ymin_g, ymax_g = inpaint_area[k][0], inpaint_area[k][1]
+                if k in local_rois:
+                    py1, py2, px1, px2 = local_rois[k]
+                    image_crop = frames_hr[j][ymin_g + py1:ymin_g + py2, px1:px2]
+                    mask_crop = mask[ymin_g + py1:ymin_g + py2, px1:px2]
+                else:
+                    image_crop = frames_hr[j][ymin_g:ymax_g, :, :]
+                    mask_crop = mask[ymin_g:ymax_g, :, :]
                 cropped_frames.append(image_crop)
                 cropped_masks.append(mask_crop)
-
-            # 批量推理
             comps[k] = self._inpaint_batch(cropped_frames, cropped_masks)
             del cropped_frames, cropped_masks
             gc.collect()
 
-        # 如果存在去除部分
         if inpaint_area:
             for j in range(len(frames_hr)):
                 frame = frames_hr[j]
                 for k in range(len(inpaint_area)):
-                    frame[inpaint_area[k][0]:inpaint_area[k][1], :, :] = comps[k][j]
+                    ymin_g, ymax_g = inpaint_area[k][0], inpaint_area[k][1]
+                    mask_area = mask[ymin_g:ymax_g, :]
+                    if k in planar_only:
+                        py1, py2, px1, px2 = local_rois[k]
+                        blend_roi_into_frame(
+                            frame, ymin_g + py1, ymin_g + py2, px1, px2,
+                            None, mask_area[py1:py2, px1:px2],
+                        )
+                    elif k in local_rois:
+                        py1, py2, px1, px2 = local_rois[k]
+                        comp = comps[k][j]
+                        if comp.shape[:2] != (py2 - py1, px2 - px1):
+                            comp = cv2.resize(comp, (px2 - px1, py2 - py1))
+                        blend_roi_into_frame(
+                            frame, ymin_g + py1, ymin_g + py2, px1, px2,
+                            comp, mask_area[py1:py2, px1:px2],
+                        )
+                    else:
+                        blend_patch_into_frame(
+                            frame, ymin_g, ymax_g, comps[k][j], mask_area,
+                        )
                 inpainted_frames.append(frame)
         else:
             # 无需处理的区域，返回原始帧

@@ -612,19 +612,12 @@ class HomeInterface(QWidget):
         self.video_slider.setMaximum(self.frame_count)
         self.video_slider.setValue(1)
         self.video_display_component.set_dragger_enabled(True)
-        # 图片模式锁定为 LAMA
-        self._lock_inpaint_mode_to_lama()
+        # 图片与视频均可自选算法（角落渐变水印推荐 STTN 智能擦除）
+        self._unlock_inpaint_mode()
         return True
 
-    def _lock_inpaint_mode_to_lama(self):
-        """图片模式锁定 inpaint 模式为 LAMA"""
-        if self._saved_inpaint_mode is None:
-            self._saved_inpaint_mode = config.inpaintMode.value
-        config.set(config.inpaintMode, InpaintMode.LAMA)
-        self.setting_interface.set_inpaint_mode_enabled(False)
-
     def _unlock_inpaint_mode(self):
-        """视频模式恢复用户原始的 inpaint 模式选择"""
+        """恢复算法下拉框可编辑，并还原切换视频前保存的模式（若有）。"""
         if self._saved_inpaint_mode is not None:
             config.set(config.inpaintMode, self._saved_inpaint_mode)
             self._saved_inpaint_mode = None

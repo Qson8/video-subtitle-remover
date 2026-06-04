@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 from backend.config import config
 from backend.inpaint.sttn.network_sttn import InpaintGenerator
 from backend.inpaint.utils.sttn_utils import Stack, ToTorchFormatTensor
-from backend.tools.inpaint_tools import get_inpaint_area_by_mask
+from backend.tools.inpaint_tools import get_inpaint_area_by_mask, rgb_patch_to_bgr, blend_patch_into_frame
 
 # 定义图像预处理方式
 _to_tensors = transforms.Compose([
@@ -85,12 +85,11 @@ class STTNDetInpaint:
                 frame = frames_hr[j]  # 取出原始帧
                 # 对于模式中的每一个段落
                 for k in range(len(inpaint_area)):
-                    comp = cv2.resize(comps[k][j], (W_ori, split_h))  # 将补全帧缩放回原大小
-                    comp = cv2.cvtColor(comp.astype(np.uint8), cv2.COLOR_BGR2RGB)  # 转换颜色空间
-                    # 获取遮罩区域并进行图像合成
-                    mask_area = mask[inpaint_area[k][0]:inpaint_area[k][1], :]  # 取出遮罩区域
-                    # 实现遮罩区域内的图像融合
-                    frame[inpaint_area[k][0]:inpaint_area[k][1], :, :] = comp
+                    ymin, ymax = inpaint_area[k][0], inpaint_area[k][1]
+                    strip_h = ymax - ymin
+                    comp_bgr = cv2.resize(comps[k][j], (W_ori, strip_h))
+                    mask_area = mask[ymin:ymax, :]
+                    blend_patch_into_frame(frame, ymin, ymax, comp_bgr, mask_area)
                 # 将最终帧添加到列表
                 inpainted_frames.append(frame)
                 # print(f'processing frame, {len(frames_hr) - j} left')
@@ -165,7 +164,8 @@ class STTNDetInpaint:
                 for i in range(len(neighbor_ids)):
                     idx = neighbor_ids[i]
                     # 将预测的图片转换为无符号8位整数格式
-                    img = pred_img[i].astype(np.uint8) * binary_masks[idx] + frames[idx] * (1 - binary_masks[idx])
+                    pred_bgr = rgb_patch_to_bgr(pred_img[i])
+                    img = pred_bgr.astype(np.float32) * binary_masks[idx] + frames[idx].astype(np.float32) * (1 - binary_masks[idx])
                     if comp_frames[idx] is None:
                         comp_frames[idx] = img
                     else:

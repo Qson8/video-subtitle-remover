@@ -23,14 +23,14 @@ Video-subtitle-remover (VSR) 是一款基于AI技术，将视频中的硬字幕�
 - 支持全视频自动去除所有文本（不传入位置）
 - 支持多选图片批量去除水印文本
 
-![demo.png](https://github.com/YaoFANGUK/video-subtitle-remover/raw/main/design/demo.png)
+![demo.png](https://github.com/Qson8/video-subtitle-remover/raw/main/design/demo.png)
 
 **使用说明：**
 
 - 有使用问题请加群讨论，QQ群：210150985（已满）、806152575（已满）、816881808（已满）、295894827
 - 直接下载压缩包解压运行，如果不能运行再按照下面的教程，尝试源码安装conda环境运行
 
-**下载地址：**<a href="https://github.com/YaoFANGUK/video-subtitle-remover/releases">Release</a>
+**下载地址：**<a href="https://github.com/Qson8/video-subtitle-remover/releases">Release</a>
 
 **预构建包对比说明**：
 
@@ -84,9 +84,9 @@ options:
 
 - GUI版：
 
-<p style="text-align:center;"><img src="https://github.com/YaoFANGUK/video-subtitle-remover/raw/main/design/demo2.gif" alt="demo2.gif"/></p>
+<p style="text-align:center;"><img src="https://github.com/Qson8/video-subtitle-remover/raw/main/design/demo2.gif" alt="demo2.gif"/></p>
 
-<p style="text-align:center;"><a href="https://b23.tv/guEbl9C"><img src="https://github.com/YaoFANGUK/video-subtitle-remover/raw/main/design/demo.gif" alt="demo.gif"/></a></p>
+<p style="text-align:center;"><a href="https://b23.tv/guEbl9C"><img src="https://github.com/Qson8/video-subtitle-remover/raw/main/design/demo.gif" alt="demo.gif"/></a></p>
 
 ## 源码使用说明
 
@@ -268,7 +268,3 @@ LAMA_SUPER_FAST = False  # 保证效果
 
 解决方案：打开控制台输入`softwareupdate --install-rosetta` 安装rosetta
 
-
-## 赞助
-
-<img src="https://github.com/YaoFANGUK/video-subtitle-extractor/raw/main/design/sponsor.png" width="600">

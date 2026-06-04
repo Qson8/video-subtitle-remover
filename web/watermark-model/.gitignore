@@ -1,0 +1,4 @@
+models/
+backend/
+__pycache__/
+.cog/

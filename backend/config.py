@@ -8,12 +8,11 @@ import configparser
 
 # 项目版本号
 VERSION = "1.4.0"
-PROJECT_HOME_URL = "https://github.com/YaoFANGUK/video-subtitle-remover"
+PROJECT_HOME_URL = "https://github.com/Qson8/video-subtitle-remover"
 PROJECT_ISSUES_URL = PROJECT_HOME_URL + "/issues"
 PROJECT_RELEASES_URL = PROJECT_HOME_URL + "/releases"
 PROJECT_UPDATE_URLS = [
-    "https://api.github.com/repos/YaoFANGUK/video-subtitle-remover/releases/latest",
-    "https://accelerate.xdow.net/api/repos/YaoFANGUK/video-subtitle-remover/releases/latest",
+    "https://api.github.com/repos/Qson8/video-subtitle-remover/releases/latest",
 ] 
 
 # 硬件加速选项开关

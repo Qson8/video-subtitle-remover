@@ -1,0 +1,3 @@
+# Cloudflare Pages：旧英文路径 → 首页（语言由 localStorage / ?lang= 决定）
+/en.html / 301
+/privacy-en.html /privacy.html 301
