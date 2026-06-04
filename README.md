@@ -268,3 +268,25 @@ LAMA_SUPER_FAST = False  # 保证效果
 
 解决方案：打开控制台输入`softwareupdate --install-rosetta` 安装rosetta
 
+---
+
+## 本 Fork 定制说明（Qson8）
+
+本仓库 Fork 自 [YaoFANGUK/video-subtitle-remover](https://github.com/YaoFANGUK/video-subtitle-remover)，在 `feature/custom-v1.0` 分支维护定制功能：
+
+| 产品线 | 目录 | 启动 |
+|--------|------|------|
+| 图片去水印 Web（在线/本地联调） | `web/` | `./web/dev.sh` |
+| 图片去水印桌面版（完全离线） | `desktop/` | `./desktop/run.sh` |
+| 视频硬字幕去除（原版 VSR） | `gui.py` / `backend/main.py` | `python gui.py` |
+
+**与上游同步：** 见 [doc/产品化/上游同步.md](doc/产品化/上游同步.md)，或运行：
+
+```bash
+./scripts/check-upstream.sh
+```
+
+**远程配置：**
+
+- `origin` → `git@github.com:Qson8/video-subtitle-remover.git`
+- `upstream` → `https://github.com/YaoFANGUK/video-subtitle-remover.git`（只拉取，勿 push）
